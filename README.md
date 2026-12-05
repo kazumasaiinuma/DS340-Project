@@ -1,5 +1,7 @@
 # AI Photo Culling (DS340 Final Project)
 
+https://kazumasaiinuma.github.io/DS340-Project/
+
 Alex Bischof, Kazumasa Iinuma — Boston University, Fall 2026
 
 Photographers shoot many near-identical frames of the same moment and then sort through them by hand.
