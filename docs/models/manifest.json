@@ -1,0 +1,1 @@
+{"clip": ["clip.00.bin", "clip.01.bin", "clip.02.bin", "clip.03.bin", "clip.04.bin", "clip.05.bin"], "yunet": "yunet.onnx", "landmarker": "face_landmarker.bin", "total": 110256795}

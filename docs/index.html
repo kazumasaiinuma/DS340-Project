@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="A camera-style photo culler that groups burst shots, ranks them and flags rejects, entirely in your browser.">
+<title>Photo Culler</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday tool, a camera you hand to a friend
+   IDEA the back of a mirrorless camera: viewfinder, playback, a shutter that commits
+   PICTURE the viewfinder itself, showing the burst being culled, with face boxes and readouts
+   COLOUR camera-body black, off-white ink, focus-confirm amber for the pick, record red for review
+   TYPE JetBrains Mono for the on-screen display, nothing else
+   LAYOUT HUD bar, viewfinder filling the screen, filmstrip, control row; phone stacks the same */
+:root{color-scheme:dark;--body:#0b0b0b;--line:#262626;--line2:#3a3a3a;--ink:#ebe8e1;--dim:#8a867d;--faint:#55524c;--pick:#f2b33d;--flag:#ff5a47;--mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace}
+*{box-sizing:border-box;margin:0;padding:0;min-width:0}
+html,body{height:100%;background:var(--body);color:var(--ink);font:13px/1.45 var(--mono)}
+body{display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;overflow:hidden;user-select:none;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+button:focus-visible{outline:1.5px solid var(--pick);outline-offset:2px}
+.cap{text-transform:uppercase;letter-spacing:.1em;font-size:11px}
+.dim{color:var(--dim)}
+header{display:flex;align-items:center;justify-content:space-between;gap:16px;height:44px}
+.mode{display:flex;align-items:center;gap:8px;white-space:nowrap}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--faint)}
+.dot.live{background:var(--flag);animation:blink 1s steps(2) infinite}
+.dot.ok{background:var(--ink)}
+.hud-mid{flex:1;text-align:center;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--dim)}
+.hud-r{display:flex;gap:14px;white-space:nowrap}
+.hud-r b{font-weight:500;color:var(--ink)}
+.hud-r .f b{color:var(--flag)}
+main{position:relative;min-height:0}
+.vf{position:absolute;inset:0;border-radius:4px;overflow:hidden;background:#040404}
+.corner{position:absolute;width:22px;height:22px;border:0 solid var(--ink);opacity:.85;z-index:4;pointer-events:none}
+.corner.tl{top:10px;left:10px;border-top-width:1.5px;border-left-width:1.5px}
+.corner.tr{top:10px;right:10px;border-top-width:1.5px;border-right-width:1.5px}
+.corner.bl{bottom:10px;left:10px;border-bottom-width:1.5px;border-left-width:1.5px}
+.corner.br{bottom:10px;right:10px;border-bottom-width:1.5px;border-right-width:1.5px}
+.stage{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+.pw{position:absolute;inset:52px 40px 46px;display:flex;align-items:center;justify-content:center}
+.pw .fit{position:relative;max-width:100%;max-height:100%}
+.pw img{display:block;object-fit:contain}
+.pw.review img{filter:saturate(.25) brightness(.7)}
+.grid3{position:absolute;inset:0;pointer-events:none;display:none;background-image:linear-gradient(to right,transparent 33.2%,rgba(255,255,255,.35) 33.2%,rgba(255,255,255,.35) 33.4%,transparent 33.4%,transparent 66.5%,rgba(255,255,255,.35) 66.5%,rgba(255,255,255,.35) 66.7%,transparent 66.7%),linear-gradient(to bottom,transparent 33.2%,rgba(255,255,255,.35) 33.2%,rgba(255,255,255,.35) 33.4%,transparent 33.4%,transparent 66.5%,rgba(255,255,255,.35) 66.5%,rgba(255,255,255,.35) 66.7%,transparent 66.7%)}
+.show-grid .grid3{display:block}
+.face{position:absolute;border:1.5px solid var(--pick);display:none;pointer-events:none}
+.show-faces .face{display:block}
+.ov{position:absolute;z-index:3;display:flex;gap:14px;align-items:center;pointer-events:none}
+.ov.tl{top:16px;left:44px}.ov.tr{top:16px;right:44px}
+.ov.bl{bottom:14px;left:44px;right:44px;justify-content:space-between;gap:16px}
+.tag{padding:3px 7px;border:1px solid currentColor;border-radius:2px;white-space:nowrap}
+.tag.pick{color:var(--pick)}.tag.flag{color:var(--flag)}.tag.keep{color:var(--dim)}
+.read{display:flex;gap:16px;flex-wrap:wrap}
+.read span{white-space:nowrap}
+.read i{font-style:normal;color:var(--dim);margin-right:5px}
+.read .bad{color:var(--flag)}
+.fname{text-transform:none;letter-spacing:0;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.center{text-align:center;display:flex;flex-direction:column;align-items:center;gap:14px;padding:0 24px;max-width:620px}
+.focus{width:110px;height:72px;position:relative}
+.focus i{position:absolute;width:18px;height:16px;border:0 solid var(--ink)}
+.focus i:nth-child(1){top:0;left:0;border-top-width:1.5px;border-left-width:1.5px}
+.focus i:nth-child(2){top:0;right:0;border-top-width:1.5px;border-right-width:1.5px}
+.focus i:nth-child(3){bottom:0;left:0;border-bottom-width:1.5px;border-left-width:1.5px}
+.focus i:nth-child(4){bottom:0;right:0;border-bottom-width:1.5px;border-right-width:1.5px}
+.drop-on .focus i{border-color:var(--pick)}
+.nocard{font-size:16px;letter-spacing:.3em;animation:blink 1.4s steps(2) infinite}
+.btns{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.btn{padding:9px 14px;border:1px solid var(--line2);border-radius:3px;color:var(--ink)}
+.btn:hover{border-color:var(--ink)}
+.small{font-size:12px;color:var(--dim);max-width:440px}
+.err{color:var(--flag);max-width:520px}
+.bar{width:min(360px,70vw);height:2px;background:var(--line2);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--pick);width:0;transition:width .25s}
+.stages{display:flex;gap:16px;color:var(--faint)}
+.stages .on{color:var(--ink)}.stages .done{color:var(--dim)}
+.big{font-size:24px;letter-spacing:.06em;font-weight:500}
+.flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:9}
+.flash.go{animation:flash .45s ease-out}
+.index{position:absolute;inset:0;overflow-y:auto;padding:44px 40px 30px;display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:14px;align-content:start}
+.gt{position:relative;aspect-ratio:3/2;background:#000;border:1px solid var(--line);border-radius:3px;overflow:hidden}
+.gt img{width:100%;height:100%;object-fit:cover;display:block}
+.gt:hover,.gt.cur{border-color:var(--ink)}
+.gt .meta{position:absolute;left:0;right:0;bottom:0;display:flex;justify-content:space-between;padding:14px 7px 5px;background:linear-gradient(transparent,rgba(0,0,0,.85))}
+.gt .meta .f{color:var(--flag)}
+.sheet{position:absolute;z-index:6;inset:0;background:rgba(4,4,4,.95);display:flex;align-items:center;justify-content:center;overflow-y:auto;padding:30px 0}
+.sheet-box{width:min(540px,92%)}
+.sheet h2{font-weight:400;margin-bottom:14px;display:flex;justify-content:space-between;gap:12px}
+.mrow{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px;padding:9px 12px;border-left:2px solid transparent}
+.mrow.sel{background:#181818;border-left-color:var(--pick)}
+.mrow small{display:block;color:var(--dim);font-size:11px;margin-top:2px}
+.val{display:flex;align-items:center;gap:6px}
+.val button{color:var(--dim);padding:6px 8px}.val button:hover{color:var(--ink)}
+.val b{font-weight:500;min-width:44px;text-align:center}
+.val b.changed{color:var(--pick)}
+.mfoot{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:16px;padding:0 12px}
+.mfoot button{padding:6px 0}.mfoot button:hover{color:var(--pick)}
+.about p{margin:0 0 12px;color:var(--ink);font-size:13px;line-height:1.6}
+.about p.dim{color:var(--dim)}
+.toast{position:absolute;z-index:7;left:50%;bottom:52px;transform:translateX(-50%);background:#121212;border:1px solid var(--line2);border-radius:3px;padding:10px 14px;display:flex;gap:16px;align-items:center;max-width:calc(100% - 32px);flex-wrap:wrap;justify-content:center}
+.toast button{color:var(--pick)}
+.strip{height:104px;padding:12px 0 6px;display:flex;gap:8px;overflow-x:auto;align-items:flex-end;scrollbar-width:none}
+.strip::-webkit-scrollbar{display:none}
+.fr{position:relative;flex:0 0 auto;height:76px;border-radius:2px;overflow:hidden;outline:1px solid var(--line)}
+.fr img{height:100%;display:block}
+.fr.cur{outline:1.5px solid var(--ink);outline-offset:2px}
+.fr.review img{filter:saturate(0) brightness(.45)}
+.fr .pk{position:absolute;top:0;left:0;right:0;height:3px;background:var(--pick);display:none}
+.fr.pick .pk{display:block}
+.fr .x{position:absolute;top:5px;right:5px;width:7px;height:7px;border-radius:50%;background:var(--flag);display:none}
+.fr.review .x{display:block}
+.fr .n{position:absolute;left:5px;bottom:3px;font-size:11px;text-shadow:0 0 3px #000}
+footer{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;height:80px}
+.ctl{display:flex;gap:6px}
+.ctl button{padding:7px 10px;border:1px solid var(--line2);border-radius:3px;color:var(--dim)}
+.ctl button:hover:not(:disabled),.ctl button.on{color:var(--ink);border-color:var(--ink)}
+.ctl button:disabled{opacity:.35;cursor:default}
+.shutter{width:56px;height:56px;border-radius:50%;border:2px solid var(--ink);display:grid;place-items:center}
+.shutter::before{content:"";width:42px;height:42px;border-radius:50%;background:var(--ink);transition:transform .12s}
+.shutter:active::before{transform:scale(.86)}
+.shutter:disabled{opacity:.3;cursor:default}
+.shutter.busy::before{background:var(--flag);animation:blink 1s steps(2) infinite}
+.shut-wrap{display:flex;flex-direction:column;align-items:center;gap:4px}
+.shut-wrap .cap{font-size:10px;color:var(--dim)}
+.keys{justify-self:end;color:var(--faint);text-align:right;white-space:nowrap;font-size:12px}
+.keys kbd{font:inherit;color:var(--dim)}
+.hidden{display:none!important}
+@keyframes blink{50%{opacity:.25}}
+@keyframes flash{0%{opacity:.85}100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.nocard,.dot.live,.shutter.busy::before{animation:none}.flash.go{animation:none}}
+@media (max-width:760px){
+  .hud-mid{display:none}
+  .ov.tl{left:24px;top:14px}.ov.tr{right:24px;top:40px}.ov.bl{left:24px;right:24px;flex-direction:column;align-items:flex-start;gap:4px}
+  .ov.tl .dim2{display:none}.pw{inset:68px 18px 66px}
+  .read{gap:10px}
+  footer{grid-template-columns:minmax(0,1fr) auto;gap:12px}.keys{display:none}
+  .ctl{flex-wrap:wrap;gap:4px}.ctl button{padding:5px 7px;font-size:10px}
+  .index{padding:34px 18px 20px;grid-template-columns:repeat(auto-fill,minmax(120px,1fr))}
+}
+</style>
+
+</head>
+<body>
+<header>
+  <div class="mode cap"><span class="dot" id="dot"></span><span id="mode">stby</span></div>
+  <div class="hud-mid" id="folder">AI photo culler · DS340</div>
+  <div class="hud-r cap" id="counts"><span class="dim">lens loading</span></div>
+</header>
+
+<main>
+  <div class="vf" id="vf">
+    <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
+    <div class="stage" id="stage">
+      <div class="center"><div class="focus"><i></i><i></i><i></i><i></i></div><div class="nocard">NO CARD</div><div class="dim">Loading…</div></div>
+    </div>
+    <div class="flash" id="flash"></div>
+  </div>
+</main>
+
+<div class="strip" id="strip"></div>
+
+<footer>
+  <div class="ctl">
+    <button class="cap" id="bIndex" disabled title="Index (I)">Index</button>
+    <button class="cap" id="bMenu" disabled title="Settings (M)">Menu</button>
+    <button class="cap hidden" id="bCard" title="Load other photos">Card</button>
+    <button class="cap" id="bInfo" title="About">Info</button>
+  </div>
+  <div class="shut-wrap"><button class="shutter" id="shutter" title="Shutter" aria-label="Shutter"></button><span class="cap" id="shutLabel">load</span></div>
+  <div class="keys" id="keys"></div>
+</footer>
+
+<input type="file" id="pickFolder" webkitdirectory directory multiple class="hidden">
+<input type="file" id="pickFiles" multiple accept="image/jpeg,image/png,image/heic,image/heif,.heic,.heif" class="hidden">
+
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.wasm.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/lite.umd.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="core.js"></script>
+<script type="module">
+const $ = s => document.querySelector(s);
+const C = window.CullCore;
+const EXT = /\.(jpe?g|png|heic|heif)$/i;
+const MENU = [
+  ["T", "Group threshold", "Max CLIP distance to share a group", 0.01, 0.05, 0.6],
+  ["K", "Order window", "Photos apart in shooting order that may group", 1, 1, 30],
+  ["USE_ORDER", "Use shooting order", "Off if files were renamed", null],
+  ["SHARP_DROP", "Blur drop", "Log-sharpness below the group's sharpest", 0.1, 0.2, 4],
+  ["BLINK_ABS", "Eye closure", "Closed-eye score a face must pass", 0.05, 0.1, 1],
+  ["BLINK_REL", "Eye vs best", "How far above the group's most open-eyed shot", 0.05, 0, 1],
+  ["P_WEAK", "Weak vs best", "Chance of beating the top photo, groups of 3+", 0.05, 0, 0.5],
+];
+const S = { view: "empty", photos: [], rows: null, groups: [], settings: { ...C.DEFAULTS }, g: 0, f: 0, keep: {}, pick: {},
+  menuSel: 0, draft: null, err: null, prog: null, toast: null, grid: false, faces: false, lens: { stage: "loading", got: 0, total: 0 }, folder: "" };
+let M = null;                                   // loaded models
+
+/* ---------------------------------------------------------------- models (the "lens") */
+async function fetchBytes(url, onBytes) {              // .txt model files are base64 text (artifact hosting); others are raw bytes
+  const r = await fetch(url); if (!r.ok) throw new Error(`${url}: ${r.status}`);
+  const rd = r.body.getReader(), parts = []; let n = 0;
+  for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; onBytes(value.length); }
+  if (!url.endsWith(".txt")) { const out = new Uint8Array(n); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out; }
+  let txt = ""; const dec = new TextDecoder(); for (const p of parts) txt += dec.decode(p, { stream: true }); txt += dec.decode();
+  const bin = atob(txt.trim()), out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+async function loadLens() {
+  try {
+    const man = await (await fetch("models/manifest.json")).json();
+    S.lens.total = man.total;
+    const bump = k => { S.lens.got += k; render(); };
+    const ranker = await (await fetch("ranker.json")).json();
+    ort.env.wasm.wasmPaths = new URL("./ort/", location.href).href; ort.env.wasm.numThreads = 1;
+    const [clipParts, yunet, lmk] = await Promise.all([
+      Promise.all(man.clip.map(p => fetchBytes("models/" + p, bump))),
+      fetchBytes("models/" + (man.yunet || "yunet.txt"), bump), fetchBytes("models/" + (man.landmarker || "face_landmarker.txt"), bump)]);
+    const clipBuf = new Uint8Array(clipParts.reduce((a, p) => a + p.length, 0)); let o = 0; for (const p of clipParts) { clipBuf.set(p, o); o += p.length; }
+    S.lens.stage = "starting"; render();
+    const vision = await import(new URL("./mp/vision_bundle.mjs", location.href).href);
+    const fileset = await vision.FilesetResolver.forVisionTasks(new URL("./mp", location.href).href);
+    const lm = await vision.FaceLandmarker.createFromOptions(fileset, { baseOptions: { modelAssetBuffer: lmk, delegate: "CPU" },
+      runningMode: "IMAGE", numFaces: 1, minFaceDetectionConfidence: 0.5, outputFaceBlendshapes: true });
+    const clip = await ort.InferenceSession.create(clipBuf, { executionProviders: ["wasm"] });
+    const det = await ort.InferenceSession.create(yunet, { executionProviders: ["wasm"] });
+    M = { clip, det, lm, ranker };
+    S.lens.stage = "ready"; render();
+    if (S.pending) { const p = S.pending; S.pending = null; develop(p.files, p.name); }
+  } catch (e) { S.lens.stage = "error"; S.err = "Could not load the models: " + e.message; render(); }
+}
+
+/* ---------------------------------------------------------------- reading one photo (cull.ipynb sections 4-6) */
+async function decodeFile(file) {
+  const bmp = await createImageBitmap(file, { imageOrientation: "from-image", colorSpaceConversion: "none", premultiplyAlpha: "none" });
+  const cv = new OffscreenCanvas(bmp.width, bmp.height), cx = cv.getContext("2d"); cx.drawImage(bmp, 0, 0);
+  const id = cx.getImageData(0, 0, bmp.width, bmp.height).data, n = bmp.width * bmp.height, d = new Uint8Array(n * 3);
+  for (let i = 0; i < n; i++) { d[i * 3] = id[i * 4]; d[i * 3 + 1] = id[i * 4 + 1]; d[i * 3 + 2] = id[i * 4 + 2]; }
+  const out = { w: bmp.width, h: bmp.height, d }; bmp.close(); return out;
+}
+function toImageData(img) { const n = img.w * img.h, a = new Uint8ClampedArray(n * 4);
+  for (let i = 0; i < n; i++) { a[i * 4] = img.d[i * 3]; a[i * 4 + 1] = img.d[i * 3 + 1]; a[i * 4 + 2] = img.d[i * 3 + 2]; a[i * 4 + 3] = 255; }
+  return new ImageData(a, img.w, img.h); }
+async function jpegURL(img, max) {
+  let cv = new OffscreenCanvas(img.w, img.h); cv.getContext("2d").putImageData(toImageData(img), 0, 0);
+  if (max) { const s = Math.min(1, max / Math.max(img.w, img.h)), t = new OffscreenCanvas(Math.round(img.w * s), Math.round(img.h * s));
+    const tx = t.getContext("2d"); tx.imageSmoothingQuality = "high"; tx.drawImage(cv, 0, 0, t.width, t.height); cv = t; }
+  return URL.createObjectURL(await cv.convertToBlob({ type: "image/jpeg", quality: 0.86 }));
+}
+const timeOf = t => typeof t === "string" && /^\d{4}:\d\d:\d\d \d\d:\d\d:\d\d/.test(t.trim()) ? t.trim().slice(0, 19) : null;
+
+async function readPhoto(file, name) {
+  let ex = {}; try { ex = await exifr.parse(file, { pick: ["Make", "Model", "DateTimeOriginal", "DateTime"], reviveValues: false }) || {}; } catch (e) {}
+  const full = await decodeFile(file);
+  const big = C.thumbnail(full, 1920), im = C.thumbnail(full, 1280);            // both from the original, as the notebook does
+  const shape = full.h > full.w ? "portrait" : "landscape";
+  const g = C.gray(im), s = g.w / big.w;
+  // faces: YuNet on the 1920 copy, then MediaPipe on an enlarged crop of each face (section 5)
+  const { t, pw, ph } = C.yunetInput(big);
+  const o = await M.det.run({ input: new ort.Tensor("float32", t, [1, 3, ph, pw]) }), out = {};
+  for (const k in o) out[k] = o[k].data;
+  const boxes = C.yunetDecode(out, pw, ph);
+  const faceSharp = [], blink = [], smile = [], faces = [];
+  for (const b of boxes) {
+    const x = Math.trunc(b[0] * s), y = Math.trunc(b[1] * s), w = Math.trunc(b[2] * s), h = Math.trunc(b[3] * s);
+    faces.push([x / g.w, y / g.h, w / g.w, h / g.h]);
+    const x0 = Math.max(0, x), y0 = Math.max(0, y), x1 = Math.min(g.w, x + w), y1 = Math.min(g.h, y + h);
+    if (x1 > x0 && y1 > y0 && (x1 - x0) * (y1 - y0) > 400) faceSharp.push(C.lapVar(g, x0, y0, x1, y1));
+    const cx = b[0] + b[2] / 2, cy = b[1] + b[3] / 2, m = Math.max(b[2], b[3]);
+    const r0 = Math.trunc(Math.max(0, cy - m)), r1 = Math.trunc(Math.min(big.h, cy + m)), c0 = Math.trunc(Math.max(0, cx - m)), c1 = Math.trunc(Math.min(big.w, cx + m));
+    if (r1 > r0 && c1 > c0) {
+      const crop = C.resize(C.crop(big, c0, r0, c1, r1), 256, 256, null);
+      let res = null;
+      try { res = M.lm.detect(toImageData(crop)); } catch (e) { S.noEyes = true; }    // needs WebGL; without it, no eye or smile reading
+      if (res && res.faceBlendshapes && res.faceBlendshapes.length) {
+        const bs = {}; for (const c of res.faceBlendshapes[0].categories) bs[c.categoryName] = c.score;
+        blink.push(Math.max(bs.eyeBlinkLeft, bs.eyeBlinkRight)); smile.push((bs.mouthSmileLeft + bs.mouthSmileRight) / 2);
+      }
+    }
+  }
+  // CLIP on the 1280 copy (section 6)
+  const x = new Float32Array(3 * 224 * 224); C.clipInput(im, x, 0);
+  const e = (await M.clip.run({ pixel_values: new ort.Tensor("float32", x, [1, 3, 224, 224]) })).emb.data;
+  let nn = 0; for (let i = 0; i < 512; i++) nn += e[i] * e[i]; nn = Math.sqrt(nn);
+  const E = new Float64Array(512); for (let i = 0; i < 512; i++) E[i] = e[i] / nn;
+  const R = M.ranker, Cv = new Float64Array(32);
+  for (let j = 0; j < 32; j++) { let a = 0; const row = R.comp[j]; for (let i = 0; i < 512; i++) a += (E[i] - R.mean[i]) * row[i]; Cv[j] = a; }
+  const url = await jpegURL(im), turl = await jpegURL(im, 360);
+  return { name, file, time: timeOf(ex.DateTimeOriginal) || timeOf(ex.DateTime), camera: `${ex.Make || ""} ${ex.Model || ""}`.trim() || "unknown", shape,
+    n_faces: boxes.length, sharp: Math.log1p(faceSharp.length ? Math.max(...faceSharp) : C.lapVar(g)),
+    blink: blink.length ? Math.max(...blink) : 0, smile: smile.length ? smile.reduce((a, b) => a + b, 0) / smile.length : 0,
+    has_face: boxes.length > 0 ? 1 : 0, faces, E, C: Cv, url, turl };
+}
+
+/* ---------------------------------------------------------------- developing a card */
+const cmp = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+async function develop(files, folder) {
+  files = files.filter(f => EXT.test(f.name) && !f.name.startsWith("."));
+  if (!files.length) { S.err = "No JPG, PNG or HEIC photos found there."; render(); return; }
+  if (S.view === "busy") return;
+  clearCard(); S.folder = folder; S.err = null; S.noEyes = false; S.view = "busy";
+  if (!M) { S.pending = { files, name: folder }; S.prog = { stage: "lens" }; render(); return; }
+  const items = files.map(f => ({ f, name: stripRoot(f) })).sort((a, b) => cmp(a.name, b.name));
+  const photos = [], skipped = [];
+  for (let i = 0; i < items.length; i++) {
+    S.prog = { stage: "frames", i, n: items.length, name: items[i].name }; render();
+    await new Promise(r => setTimeout(r, 0));
+    try { photos.push(await readPhoto(items[i].f, items[i].name)); } catch (e) { skipped.push(items[i].name); console.warn("skipped", items[i].name, e && e.message); S.lastError = String(e && (e.stack || e.message)); }
+  }
+  const haveTime = photos.length > 0 && photos.every(p => p.time);
+  photos.sort(haveTime ? (a, b) => cmp(a.time, b.time) || cmp(a.name, b.name) : (a, b) => cmp(a.name, b.name));
+  S.photos = photos; S.haveTime = haveTime; S.skipped = skipped;
+  if (!photos.length) { S.view = "empty"; S.err = `None of the ${items.length} files could be read` + (skipped.some(n => /hei[cf]$/i.test(n)) ? " (HEIC opens only in Safari; export as JPG)." : "."); render(); return; }
+  S.prog = { stage: "group" }; render(); await new Promise(r => setTimeout(r, 0));
+  recull();
+  if (skipped.length) S.toast = { error: `Skipped ${skipped.length} file${skipped.length > 1 ? "s" : ""} this browser couldn't open` + (skipped.some(n => /hei[cf]$/i.test(n)) ? " (HEIC opens only in Safari)." : ".") };
+  S.view = "play"; S.g = 0; S.f = 0; render();
+}
+function stripRoot(f) { const p = f.relPath || f.webkitRelativePath || f.name, parts = p.split("/"); return parts.length > 1 ? parts.slice(1).join("/") : p; }
+function clearCard() { for (const p of S.photos) { URL.revokeObjectURL(p.url); URL.revokeObjectURL(p.turl); }
+  Object.assign(S, { photos: [], rows: null, groups: [], keep: {}, pick: {}, toast: null, g: 0, f: 0 }); }
+function recull() {
+  S.rows = C.cull(S.photos, M.ranker, S.settings);
+  const by = new Map(); for (const r of S.rows) { if (!by.has(r.group)) by.set(r.group, []); by.get(r.group).push(r); }
+  S.groups = [...by.entries()].sort((a, b) => a[0] - b[0]).map(([g, rs]) => ({ group: g, photos: rs.slice().sort((a, b) => a.rank - b.rank).map(r => r.i) }));
+  S.keep = {}; S.pick = {};
+}
+
+/* ---------------------------------------------------------------- review state */
+const R = i => S.rows[i];
+const grp = () => S.groups[S.g];
+const cur = () => R(grp().photos[S.f]);
+const isKeep = r => (r.i in S.keep) ? S.keep[r.i] : r.flag.length === 0;
+const pickOf = g => (g.group in S.pick) ? S.pick[g.group] : (g.photos.find(i => isKeep(R(i))) ?? null);
+const fmt = (x, d = 2) => x == null ? "—" : Number(x).toFixed(d);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function move(df, dg) {
+  if (dg) { S.g = (S.g + dg + S.groups.length) % S.groups.length; S.f = 0; }
+  if (df) { S.f += df;
+    if (S.f >= grp().photos.length) { if (S.g < S.groups.length - 1) { S.g++; S.f = 0; } else S.f = grp().photos.length - 1; }
+    if (S.f < 0) { if (S.g > 0) { S.g--; S.f = grp().photos.length - 1; } else S.f = 0; } }
+  render();
+}
+function toggleReview() { const r = cur(); S.keep[r.i] = !isKeep(r); if (!S.keep[r.i] && pickOf(grp()) === r.i) delete S.pick[grp().group]; render(); }
+function setPick() { const r = cur(); S.pick[grp().group] = r.i; S.keep[r.i] = true; render(); }
+
+/* ---------------------------------------------------------------- export */
+function csv() {
+  const head = ["file", "group", "group_size", "rank", "flag", "main_reason", "p_beats_top", "score", "sharp", "blink", "smile", "n_faces", "your_decision", "your_pick"];
+  const q = v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
+  const r3 = v => Math.round(v * 1000) / 1000;
+  const rows = S.rows.slice().sort((a, b) => a.group - b.group || a.rank - b.rank).map(r => {
+    const g = S.groups.find(x => x.group === r.group);
+    return [r.file, r.group, r.group_size, r.rank, r.flag.join(", "), r.main_reason, r.p_beats_top == null ? "" : r3(r.p_beats_top), r3(r.score),
+      r3(r.sharp), r3(r.blink), r3(r.smile), r.n_faces, isKeep(r) ? "keep" : "review", pickOf(g) === r.i ? 1 : 0].map(q).join(","); });
+  return [head.join(","), ...rows].join("\n") + "\n";
+}
+async function save(kind) {
+  let dl = window.claude?.use ? await window.claude.use("downloads") : null;
+  if (!dl && !window.claude) dl = { save: async ({ filename, data }) => {        // ordinary web page: a normal download
+    const a = document.createElement("a"), u = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], { type: "text/csv" }));
+    a.href = u; a.download = filename; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000); } };
+  if (!dl) { S.toast = { error: "Saving files isn't available in this view." }; render(); return; }
+  try {
+    const base = (S.folder || "photos").replace(/[^\w\- ]+/g, "_");
+    if (kind === "csv") { await dl.save({ filename: `${base}_results.csv`, data: csv() }); S.toast = { saved: "results.csv" }; render(); return; }
+    S.toast = { busy: "packing…" }; render();
+    const zip = new JSZip();
+    for (const r of S.rows) { const p = S.photos[r.i], base2 = p.name.split("/").pop(), g = `group_${String(r.group).padStart(2, "0")}`;
+      zip.file(isKeep(r) ? `keep/${g}/rank${r.rank}_${base2}` : `review/${g}_${base2}`, p.file); }
+    zip.file("results.csv", csv());
+    const blob = await zip.generateAsync({ type: "blob", compression: "STORE" });
+    await dl.save({ filename: `${base}_cull.zip`, data: blob });
+    S.toast = { saved: "sorted zip" }; render();
+  } catch (e) { S.toast = e && e.code === "declined" ? null : { error: (e && e.message) || "Save failed." }; render(); }
+}
+function exportNow() {
+  const fl = $("#flash"); fl.classList.remove("go"); void fl.offsetWidth; fl.classList.add("go");
+  const kept = S.rows.filter(isKeep).length; S.toast = { choose: true, kept, review: S.rows.length - kept }; render();
+}
+
+/* ---------------------------------------------------------------- settings */
+function openMenu() { if (!S.rows) return; S.draft = { ...S.settings }; S.view = S.view === "menu" ? "play" : "menu"; render(); }
+function adjust(row, dir) { const [k, , , step, lo, hi] = MENU[row];
+  if (step === null) S.draft[k] = !S.draft[k]; else S.draft[k] = Math.round(Math.min(hi, Math.max(lo, S.draft[k] + dir * step)) * 1000) / 1000; render(); }
+function applyMenu() { S.settings = { ...S.draft }; const g = S.g; recull(); S.g = Math.min(g, S.groups.length - 1); S.f = 0; S.view = "play"; render(); }
+
+/* ---------------------------------------------------------------- rendering */
+function render() {
+  const vf = $("#vf"), stage = $("#stage"), busy = S.view === "busy", has = !!S.rows;
+  $("#dot").className = "dot " + (busy ? "live" : has ? "ok" : "");
+  $("#mode").textContent = busy ? "proc" : { index: "index", menu: "menu", about: "info" }[S.view] || (has ? "play" : "stby");
+  $("#folder").textContent = has && !busy ? `${S.folder} · ordered by ${S.haveTime ? "capture time" : "filename"}` : "AI photo culler · DS340";
+  vf.classList.toggle("show-grid", S.grid); vf.classList.toggle("show-faces", S.faces);
+  if (has && !busy) { const kept = S.rows.filter(isKeep).length;
+    $("#counts").innerHTML = `<span><b>${S.rows.length}</b> shots</span><span><b>${S.groups.length}</b> grp</span><span class="f"><b>${S.rows.length - kept}</b> review</span>`;
+  } else { const L = S.lens; $("#counts").innerHTML = `<span class="dim">${L.stage === "ready" ? "lens ready" : L.stage === "error" ? "lens error" : "lens " + mb(L.got) + "/" + mb(L.total) + " MB"}</span>`; }
+  const sh = $("#shutter"); sh.classList.toggle("busy", busy); sh.disabled = busy;
+  $("#shutLabel").textContent = busy ? "busy" : has ? "export" : "load";
+  $("#bIndex").disabled = $("#bMenu").disabled = !has || busy;
+  $("#bIndex").classList.toggle("on", S.view === "index"); $("#bMenu").classList.toggle("on", S.view === "menu"); $("#bInfo").classList.toggle("on", S.view === "about");
+  $("#bCard").classList.toggle("hidden", !has || busy);
+  $("#keys").innerHTML = has && !busy ? `<kbd>←→</kbd> frame <kbd>↑↓</kbd> group <kbd>X</kbd> review <kbd>P</kbd> pick<br><kbd>F</kbd> faces <kbd>G</kbd> grid <kbd>I</kbd> index <kbd>M</kbd> menu` : "";
+  if (S.view === "about") return renderAbout(stage);
+  if (busy) return renderBusy(stage);
+  if (!has) return renderEmpty(stage);
+  if (S.view === "index") { renderIndex(stage); renderStrip(); return; }
+  renderPlay(stage); renderStrip();
+  if (S.view === "menu") renderMenu(stage);
+  if (S.toast) renderToast(stage);
+}
+const mb = b => (b / 1e6).toFixed(0);
+
+function renderEmpty(stage) {
+  $("#strip").innerHTML = "";
+  stage.innerHTML = `<div class="center">
+    <div class="focus"><i></i><i></i><i></i><i></i></div>
+    <div class="nocard">NO CARD</div>
+    <div>Drop a folder of burst photos here</div>
+    <div class="btns"><button class="btn cap" id="cFolder">choose folder</button><button class="btn cap" id="cFiles">choose photos</button></div>
+    <div class="small">It groups near-identical shots, ranks each group and flags blurry, eyes-closed and clearly weaker frames. Everything runs in this browser tab: your photos are never uploaded.</div>
+    ${S.lens.stage !== "ready" && S.lens.stage !== "error" ? `<div class="small cap">${S.lens.total ? `loading lens ${mb(S.lens.got)} / ${mb(S.lens.total)} MB, once per visit` : "loading lens"}</div>` : ""}
+    ${S.err ? `<div class="err">${esc(S.err)}</div>` : ""}
+    ${M && M.ranker.placeholder ? `<div class="err">Test build: the trained ranker isn't loaded yet, so ranks and "weak vs best" are meaningless.</div>` : ""}
+  </div>`;
+  $("#cFolder").onclick = () => $("#pickFolder").click();
+  $("#cFiles").onclick = () => $("#pickFiles").click();
+}
+
+function renderBusy(stage) {
+  $("#strip").innerHTML = "";
+  const p = S.prog || {}, order = ["lens", "frames", "group"], at = order.indexOf(p.stage);
+  let big = "···", pct = 100, label = "";
+  if (p.stage === "lens") { big = `${mb(S.lens.got)}<span class="dim">/${mb(S.lens.total)} MB</span>`; pct = S.lens.total ? 100 * S.lens.got / S.lens.total : 0; label = S.lens.stage === "starting" ? "starting models" : "loading lens"; }
+  if (p.stage === "frames") { big = `${p.i}<span class="dim">/${p.n}</span>`; pct = 100 * p.i / p.n; label = "developing " + p.name; }
+  if (p.stage === "group") label = "grouping";
+  stage.innerHTML = `<div class="center">
+    <div class="big">${big}</div><div class="bar"><i style="width:${pct.toFixed(1)}%"></i></div>
+    <div class="cap dim" style="text-transform:none;letter-spacing:0">${esc(label)}</div>
+    <div class="stages cap">${["lens", "frames", "group"].map((s, k) => `<span class="${k === at ? "on" : k < at ? "done" : ""}">${s}</span>`).join("")}</div>
+    ${p.stage === "frames" ? `<div class="small">About 2–4 seconds a photo on a laptop.</div>` : ""}
+    ${S.noEyes ? `<div class="err">This browser can't run the eye reader (WebGL is off), so eyes and smiles aren't scored.</div>` : ""}
+  </div>`;
+}
+
+function renderPlay(stage) {
+  const g = grp(), r = cur(), p = S.photos[r.i], keep = isKeep(r), pk = pickOf(g) === r.i;
+  const tag = pk ? `<span class="tag pick cap">pick</span>` : !keep ? `<span class="tag flag cap">review${r.flag.length ? " · " + r.flag.join(" · ") : ""}</span>`
+    : `<span class="tag keep cap">keep${r.flag.length ? " · flag overridden" : ""}</span>`;
+  const faces = (r.faces || []).map(b => `<span class="face" style="left:${b[0] * 100}%;top:${b[1] * 100}%;width:${b[2] * 100}%;height:${b[3] * 100}%"></span>`).join("");
+  stage.innerHTML = `
+    <div class="pw ${keep ? "" : "review"}"><div class="fit"><img src="${p.url}" alt="">${faces}<div class="grid3"></div></div></div>
+    <div class="ov tl cap"><span>grp ${String(S.g + 1).padStart(2, "0")}<span class="dim">/${S.groups.length}</span></span><span>frame ${S.f + 1}<span class="dim">/${g.photos.length}</span></span><span class="dim dim2">model #${r.rank}</span></div>
+    <div class="ov tr">${tag}</div>
+    <div class="ov bl cap">
+      <div class="read">
+        <span class="${r.flag.includes("blurry") ? "bad" : ""}"><i>shp</i>${fmt(r.sharp)}</span>
+        <span class="${r.flag.includes("eyes closed") ? "bad" : ""}"><i>eye</i>${S.noEyes ? "off" : r.has_face ? fmt(r.blink) : "—"}</span>
+        <span><i>smi</i>${r.has_face ? fmt(r.smile) : "—"}</span>
+        <span><i>face</i>${r.n_faces}</span>
+        <span class="${r.flag.includes("weak vs best") ? "bad" : ""}"><i>p</i>${fmt(r.p_beats_top)}</span>
+      </div>
+      <span class="fname">${esc(r.file)}${r.rank > 1 ? ` · lost on ${esc(r.main_reason)}` : ""}</span>
+    </div>`;
+  fitPhoto();
+}
+function fitPhoto() {                                    // size the photo to the viewfinder so face boxes line up
+  const pw = document.querySelector(".pw"), img = pw && pw.querySelector("img"); if (!img) return;
+  img.style.maxWidth = pw.clientWidth + "px"; img.style.maxHeight = pw.clientHeight + "px";
+}
+window.addEventListener("resize", fitPhoto);
+
+function renderStrip() {
+  const g = grp(), pk = pickOf(g);
+  $("#strip").innerHTML = g.photos.map((i, k) => { const r = R(i);
+    return `<button class="fr ${k === S.f && S.view !== "index" ? "cur" : ""} ${isKeep(r) ? "" : "review"} ${pk === i ? "pick" : ""}" data-k="${k}" title="${esc(r.file)}">
+      <img src="${S.photos[i].turl}" alt=""><span class="pk"></span><span class="x"></span><span class="n">${r.rank}</span></button>`; }).join("");
+  $("#strip").querySelectorAll(".fr").forEach(b => b.onclick = () => { S.f = +b.dataset.k; S.view = "play"; render(); });
+  const c = $("#strip .cur"); if (c) c.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+function renderIndex(stage) {
+  stage.innerHTML = `<div class="index">${S.groups.map((g, k) => { const rev = g.photos.filter(i => !isKeep(R(i))).length, pk = pickOf(g) ?? g.photos[0];
+    return `<button class="gt ${k === S.g ? "cur" : ""}" data-g="${k}"><img src="${S.photos[pk].turl}" alt="">
+      <span class="meta cap"><span>${String(k + 1).padStart(2, "0")} · ×${g.photos.length}</span>${rev ? `<span class="f">${rev} rev</span>` : ""}</span></button>`; }).join("")}</div>`;
+  stage.querySelectorAll(".gt").forEach(b => b.onclick = () => { S.g = +b.dataset.g; S.f = 0; S.view = "play"; render(); });
+  const c = stage.querySelector(".gt.cur"); if (c) c.scrollIntoView({ block: "nearest" });
+}
+
+function renderMenu(stage) {
+  const el = document.createElement("div"); el.className = "sheet";
+  el.innerHTML = `<div class="sheet-box"><h2 class="cap"><span>settings</span><span class="dim">↑↓ select · ←→ change</span></h2>
+    ${MENU.map(([k, name, help, step], r) => { const v = S.draft[k], shown = step === null ? (v ? "on" : "off") : (step < 1 ? Number(v).toFixed(2) : v);
+      return `<div class="mrow ${r === S.menuSel ? "sel" : ""}" data-r="${r}"><div>${name}<small>${help}</small></div>
+        <div class="val"><button data-a="-1" aria-label="decrease">◀</button><b class="${v !== S.settings[k] ? "changed" : ""}">${shown}</b><button data-a="1" aria-label="increase">▶</button></div></div>`; }).join("")}
+    <div class="mfoot cap"><button id="mReset" class="dim">defaults</button><span class="dim">regroups · resets your picks</span><button id="mApply">apply</button></div></div>`;
+  stage.appendChild(el);
+  el.querySelectorAll(".mrow").forEach(row => row.onclick = e => { S.menuSel = +row.dataset.r; const a = e.target.dataset.a; if (a) adjust(S.menuSel, +a); else render(); });
+  $("#mReset").onclick = () => { S.draft = { ...C.DEFAULTS }; render(); };
+  $("#mApply").onclick = applyMenu;
+}
+
+function renderAbout(stage) {
+  $("#strip").innerHTML = "";
+  const acc = M && M.ranker.test_acc != null ? M.ranker.test_acc.toFixed(3) : "0.652";
+  stage.innerHTML = `<div class="sheet"><div class="sheet-box about">
+    <h2 class="cap"><span>about</span><button class="cap dim" id="aClose">close ×</button></h2>
+    <p>Point it at a folder of burst photos. It <b>groups</b> shots of the same moment (CLIP image embeddings, clustered only among photos taken close together), <b>ranks</b> each group with a logistic ranker trained on human preferences from the Photo Triage benchmark, and <b>flags</b> obvious rejects: blurry, eyes closed, or clearly beaten by the group's best. Nothing is deleted, and the best photo of a group is never flagged.</p>
+    <p class="dim">On held-out Photo Triage pairs the ranker picks the human-preferred photo ${acc === "0.652" ? "65.2%" : (acc * 100).toFixed(1) + "%"} of the time (72.6% where annotators clearly agreed; chance is 50%). Faces: YuNet finds them, MediaPipe reads eye closure and smile. Models run in your browser with ONNX Runtime and MediaPipe; the CLIP model is stored at 8 bits per weight.</p>
+    <p class="dim">X sends a frame to review or brings it back, P makes it the pick. The shutter saves a .csv of every decision, or a .zip with the photos sorted into keep/ and review/.</p>
+    <p class="dim">DS340 final project · Alex Bischof &amp; Kazumasa Iinuma · Boston University, fall 2026</p>
+  </div></div>`;
+  $("#aClose").onclick = () => { S.view = S.rows ? "play" : "empty"; render(); };
+}
+
+function renderToast(stage) {
+  const t = S.toast, el = document.createElement("div"); el.className = "toast";
+  if (t.choose) el.innerHTML = `<span class="cap">${t.kept} keep · <span style="color:var(--flag)">${t.review} review</span></span><button class="cap" id="tZip">save sorted .zip</button><button class="cap" id="tCsv">save .csv</button><button class="cap dim" id="tx" aria-label="close">×</button>`;
+  else if (t.busy) el.innerHTML = `<span class="cap dim">${esc(t.busy)}</span>`;
+  else if (t.saved) el.innerHTML = `<span class="cap">saved ${esc(t.saved)}</span><button class="cap dim" id="tx">×</button>`;
+  else el.innerHTML = `<span class="err">${esc(t.error)}</span><button class="cap dim" id="tx">×</button>`;
+  stage.appendChild(el);
+  if ($("#tx")) $("#tx").onclick = () => { S.toast = null; render(); };
+  if ($("#tZip")) $("#tZip").onclick = () => save("zip");
+  if ($("#tCsv")) $("#tCsv").onclick = () => save("csv");
+}
+
+/* ---------------------------------------------------------------- wiring */
+$("#shutter").onclick = () => { if (S.view === "busy") return; if (!S.rows) $("#pickFiles").click(); else exportNow(); };
+$("#bIndex").onclick = () => { S.view = S.view === "index" ? "play" : "index"; render(); };
+$("#bMenu").onclick = openMenu;
+$("#bInfo").onclick = () => { S.view = S.view === "about" ? (S.rows ? "play" : "empty") : "about"; render(); };
+$("#bCard").onclick = () => { clearCard(); S.view = "empty"; render(); };
+const onPick = e => { const files = [...e.target.files], first = files[0] && files[0].webkitRelativePath;
+  e.target.value = ""; if (files.length) develop(files, first ? first.split("/")[0] : "photos"); };
+$("#pickFolder").onchange = onPick; $("#pickFiles").onchange = onPick;
+
+function walk(entry, path = "") {
+  return new Promise(res => {
+    if (entry.isFile) entry.file(f => { f.relPath = path + f.name; res([f]); }, () => res([]));
+    else if (entry.isDirectory) { const rd = entry.createReader(), all = [];
+      const more = () => rd.readEntries(async es => { if (!es.length) res((await Promise.all(all.map(x => walk(x, path + entry.name + "/")))).flat()); else { all.push(...es); more(); } }, () => res([]));
+      more(); } else res([]);
+  });
+}
+const vf = $("#vf");
+vf.addEventListener("dragover", e => { if (!S.rows && S.view !== "busy") { e.preventDefault(); vf.classList.add("drop-on"); } });
+vf.addEventListener("dragleave", () => vf.classList.remove("drop-on"));
+vf.addEventListener("drop", async e => { e.preventDefault(); vf.classList.remove("drop-on"); if (S.rows || S.view === "busy") return;
+  const entries = [...e.dataTransfer.items].map(it => it.webkitGetAsEntry && it.webkitGetAsEntry()).filter(Boolean);
+  const files = (await Promise.all(entries.map(x => walk(x)))).flat();
+  const one = entries.length === 1 && entries[0].isDirectory;
+  if (!one) files.forEach(f => f.relPath = "photos/" + f.relPath);
+  develop(files, one ? entries[0].name : "photos"); });
+
+document.addEventListener("keydown", e => {
+  if (!S.rows || S.view === "busy" || e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key;
+  if (S.view === "menu") {
+    if (k === "ArrowUp") S.menuSel = (S.menuSel + MENU.length - 1) % MENU.length;
+    else if (k === "ArrowDown") S.menuSel = (S.menuSel + 1) % MENU.length;
+    else if (k === "ArrowLeft") return adjust(S.menuSel, -1);
+    else if (k === "ArrowRight") return adjust(S.menuSel, 1);
+    else if (k === "Enter") return applyMenu();
+    else if (k === "Escape" || k === "m" || k === "M") S.view = "play";
+    else return;
+    e.preventDefault(); return render();
+  }
+  if (S.view === "index") {
+    const cols = Math.max(1, Math.round($(".index").clientWidth / 184)), step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -cols, ArrowDown: cols }[k];
+    if (step) { S.g = Math.min(S.groups.length - 1, Math.max(0, S.g + step)); S.f = 0; e.preventDefault(); return render(); }
+    if (["Enter", "Escape", "i", "I"].includes(k)) { S.view = "play"; render(); }
+    return;
+  }
+  if (S.view === "about") { if (k === "Escape") { S.view = "play"; render(); } return; }
+  const map = { ArrowRight: () => move(1, 0), ArrowLeft: () => move(-1, 0), ArrowDown: () => move(0, 1), ArrowUp: () => move(0, -1),
+    x: toggleReview, X: toggleReview, p: setPick, P: setPick, Enter: setPick,
+    f: () => { S.faces = !S.faces; render(); }, F: () => { S.faces = !S.faces; render(); },
+    g: () => { S.grid = !S.grid; render(); }, G: () => { S.grid = !S.grid; render(); },
+    i: () => { S.view = "index"; render(); }, I: () => { S.view = "index"; render(); },
+    m: openMenu, M: openMenu, Escape: () => { S.toast = null; render(); } };
+  if (map[k]) { e.preventDefault(); map[k](); }
+});
+
+window.__culler = S;                              // for testing
+render();
+loadLens();
+</script>
+
+</body>
+</html>
