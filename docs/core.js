@@ -224,6 +224,42 @@ function cull(photos, ranker, settings) {
   return rows;
 }
 
-const api = { resize, reduce, resample, thumbnail, thumbnailSize, crop, gray, lapVar, yunetInput, yunetDecode, clipInput, agglomerate, group, cull, DEFAULTS };
+/* ---------- camera RAW: the JPEG previews the camera embeds in the file ---------- */
+function findJpegs(b) {                                 // every complete baseline/progressive JPEG inside a byte array
+  const out = [];
+  for (let i = 0; i + 3 < b.length; i++) {
+    if (b[i] !== 0xFF || b[i + 1] !== 0xD8 || b[i + 2] !== 0xFF) continue;
+    let j = i + 2, w = 0, h = 0, end = -1;
+    while (j + 4 <= b.length && b[j] === 0xFF) {
+      const m = b[j + 1];
+      if (m === 0xFF) { j++; continue; }
+      if (m === 0x01 || (m >= 0xD0 && m <= 0xD8)) { j += 2; continue; }
+      const L = (b[j + 2] << 8) | b[j + 3];
+      if (m === 0xC0 || m === 0xC1 || m === 0xC2) { h = (b[j + 5] << 8) | b[j + 6]; w = (b[j + 7] << 8) | b[j + 8]; }
+      if (m === 0xC3) { w = h = 0; break; }               // lossless JPEG: the raw sensor data, not a preview
+      if (m === 0xDA) { let k = j + 2 + L;
+        while (k + 1 < b.length && !(b[k] === 0xFF && b[k + 1] !== 0x00 && !(b[k + 1] >= 0xD0 && b[k + 1] <= 0xD7))) k++;
+        if (k + 1 < b.length && b[k + 1] === 0xD9) end = k + 2;
+        break; }
+      j += 2 + L;
+    }
+    if (end > 0 && w && h && end - i > w * h / 60) { out.push({ start: i, end, w, h }); i = end - 1; }
+  }
+  return out.sort((x, y) => y.w * y.h - x.w * x.h);
+}
+
+function orient(img, o) {                               // apply an EXIF orientation (1-8) to an RGB image
+  if (!o || o === 1) return img;
+  const W = img.w, H = img.h, swap = o >= 5, ow = swap ? H : W, oh = swap ? W : H, d = new Uint8Array(W * H * 3);
+  for (let y = 0; y < oh; y++) for (let x = 0; x < ow; x++) {
+    let sx, sy;
+    switch (o) { case 2: sx = W - 1 - x; sy = y; break; case 3: sx = W - 1 - x; sy = H - 1 - y; break; case 4: sx = x; sy = H - 1 - y; break;
+      case 5: sx = y; sy = x; break; case 6: sx = y; sy = H - 1 - x; break; case 7: sx = W - 1 - y; sy = H - 1 - x; break; default: sx = W - 1 - y; sy = x; }
+    const p = (sy * W + sx) * 3, q = (y * ow + x) * 3; d[q] = img.d[p]; d[q + 1] = img.d[p + 1]; d[q + 2] = img.d[p + 2];
+  }
+  return { w: ow, h: oh, d };
+}
+
+const api = { findJpegs, orient, resize, reduce, resample, thumbnail, thumbnailSize, crop, gray, lapVar, yunetInput, yunetDecode, clipInput, agglomerate, group, cull, DEFAULTS };
 if (typeof module !== "undefined") module.exports = api; else root.CullCore = api;
 })(this);
