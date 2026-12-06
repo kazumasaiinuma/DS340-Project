@@ -1,8 +1,9 @@
 # AI Photo Culling (DS340 Final Project)
 
-https://kazumasaiinuma.github.io/DS340-Project/
-
 Alex Bischof, Kazumasa Iinuma — Boston University, Fall 2026
+
+**Try it in your browser: https://kazumasaiinuma.github.io/DS340-Project/** Drop in a folder of
+burst photos. Everything runs on your own computer, and no photo is uploaded.
 
 Photographers shoot many near-identical frames of the same moment and then sort through them by hand.
 This project builds a tool that takes a folder of photos and:
@@ -31,6 +32,7 @@ notebooks/
   finetune_clip.ipynb    Fine-tunes the last 2 CLIP blocks and compares them to the ranker
   eye_check.ipynb        Validates the eye-closure score on CEW + LFW and picks BLINK_ABS
   cull.ipynb             The culling tool: folder of photos in, sorted folders + results.csv out
+docs/                    The same tool as a website, served by GitHub Pages (see "The website")
 requirements.txt
 ```
 
@@ -45,6 +47,30 @@ test photos show real people.
 | `finetune_clip.ipynb` | Fine-tunes the last 2 blocks of CLIP ViT-B/32; McNemar test against the ranker; 50/50 ensemble | T4 GPU, about 45 min; re-downloads Photo Triage images |
 | `eye_check.ipynb` | Runs the tool's eye-closure score on 1,157 closed-eye faces (CEW) and 299 open-eye faces (LFW); picks the threshold | CEW `.rar` in Drive, Kaggle key for LFW |
 | `cull.ipynb` | The tool | Drive cache only; CPU is fine |
+
+---
+
+## The website
+
+[kazumasaiinuma.github.io/DS340-Project](https://kazumasaiinuma.github.io/DS340-Project/) runs the
+same pipeline as `cull.ipynb` inside the browser, using ONNX Runtime Web and MediaPipe. It needs no
+install and uploads nothing.
+
+- **Use it:** drop a folder (or choose photos), then step through each group with the arrow keys.
+  Press `X` to send a photo to review or bring it back, and `P` to make it the group's pick. The
+  shutter button saves `results.csv`, or a zip with the photos sorted into `keep/` and `review/`.
+  **Menu** changes the grouping and flag thresholds.
+- **First visit:** it downloads about 110 MB of models once. Photos then take about 2–4 seconds each
+  on a laptop.
+- **Formats:** JPG and PNG everywhere; HEIC only in Safari. Camera RAW files (`.ARW`, `.CR2`,
+  `.CR3`, `.NEF`, `.RAF`, `.DNG` and others) are read from the JPEG preview the camera stores inside
+  them, which on some cameras is smaller than the full photo. If a folder has a RAW and a JPEG of
+  the same shot, the JPEG is used.
+- **Same results as the notebook:** on a 29-photo check, groups, ranks, flags and reasons were
+  identical to the Python code. CLIP is stored at 8 bits per weight to keep the download small, so
+  ranker scores can differ by up to about 0.06, and two near-tied photos could swap places.
+- **Source:** `docs/index.html` (interface) and `docs/core.js` (the pipeline arithmetic). Model
+  files and their licenses are listed in `docs/README.md`.
 
 ---
 
@@ -77,7 +103,8 @@ If you have already run `AIPhotoCulling.ipynb`, they are in Drive already.
    - **Drive:** set `SOURCE` to a folder path, e.g.
      `SOURCE = "/content/drive/MyDrive/ds340/test_photos"`.
 
-   JPG, PNG and iPhone HEIC files are all read, and subfolders are included.
+   JPG, PNG and iPhone HEIC files are all read, and subfolders are included. Camera RAW files are
+   **not** read by the notebook: export them to JPG first, or use the website.
 5. **Run sections 4–10 in order.** Each one prints a one-line summary: how many photos were loaded and
    whether they were ordered by capture time or by filename, how many faces were found, how many groups
    were made, and how many photos were flagged and why.
@@ -147,7 +174,7 @@ wrongly flags at most 5% of open eyes. The other three are reasoned defaults, no
 
 ### Tips and known limits
 
-- **Feed it raw bursts, not finished selects.** On a folder of already-culled photos, most groups
+- **Feed it unculled bursts, not finished selects.** On a folder of already-culled photos, most groups
   contain one photo, so there is nothing to choose between. That is the correct result, but it isn't a
   useful one.
 - **Treat `review/` as suggestions.** Look through it before deleting anything.
@@ -157,6 +184,10 @@ wrongly flags at most 5% of open eyes. The other three are reasoned defaults, no
 - **The face pipeline differs from training.** The tool finds faces with YuNet and then reads them with
   MediaPipe. The ranker was trained on MediaPipe-only features, which miss small faces, so the
   ranker's face weights were never fitted on small faces.
+- **An unreadable face counts as fully open-eyed.** If a face is found but MediaPipe cannot read it
+  (blurry, turned away), its eye-closure score is 0. That photo then sets the group's "most
+  open-eyed" baseline and makes `BLINK_REL` easier to pass, so a sharp frame can be flagged
+  `eyes closed` against a blurry one.
 - **Privacy.** Never commit `cull_out/` or any input photos. With `SHOW_PHOTOS = False` the notebook
   shows filenames only, so it is safe to push with its outputs.
 
@@ -196,7 +227,8 @@ wrongly flags at most 5% of open eyes. The other three are reasoned defaults, no
 The tool uses the frozen-CLIP logistic ranker. The rule, fixed before testing, was to switch only if
 a model beat it at p < 0.05, and the logistic ranker also gives per-feature explanations.
 
-- **Every single model lands near 0.73 on confident pairs.** About 45% of Photo Triage series have
+- **Every individual model lands near 0.73 on confident pairs** (the ensemble reaches 0.758, not
+  significantly better). About 45% of Photo Triage series have
   no clear favourite, so ambiguous labels limit accuracy more than the choice of model does.
 - **Fine-tuning tied the simple model and overfit after epoch 2.** Validation went 0.683 → 0.687 →
   0.665 while training loss kept falling, and the best validation score did not carry over to test.
@@ -221,8 +253,8 @@ Retention on the 283 test series with three or more photos:
 | Keep 2 | 45% | 0.777 |
 | Keep 3 | 18% | 0.933 |
 
-Keeping the favourite 95% of the time allows discarding only about 18% of photos. That is why the tool
-flags photos for review rather than deleting them.
+Even keeping 3 per group, which discards only 18% of photos, still loses the favourite 7% of the time.
+That is why the tool flags photos for review rather than deleting them.
 
 ### Grouping (Photo Triage)
 
@@ -289,3 +321,18 @@ histograms of principal oriented gradients." *Pattern Recognition* 47(9), 2014. 
 
 Huang, G. B., Ramesh, M., Berg, T., Learned-Miller, E. "Labeled Faces in the Wild." UMass Amherst
 Technical Report 07-49, 2007.
+
+Radford, A. et al. "Learning Transferable Visual Models From Natural Language Supervision." *ICML*,
+2021. (CLIP)
+
+Cherti, M. et al. "Reproducible Scaling Laws for Contrastive Language-Image Learning." *CVPR*, 2023.
+(OpenCLIP; the `laion2b_s34b_b79k` ViT-B/32 weights used here)
+
+Schuhmann, C. et al. "LAION-5B: An Open Large-Scale Dataset for Training Next Generation Image-Text
+Models." *NeurIPS Datasets and Benchmarks*, 2022.
+
+Wu, W., Peng, H., Yu, S. "YuNet: A Tiny Millisecond-level Face Detector." *Machine Intelligence
+Research* 20(5), 2023.
+
+Lugaresi, C. et al. "MediaPipe: A Framework for Building Perception Pipelines." arXiv:1906.08172,
+2019.
